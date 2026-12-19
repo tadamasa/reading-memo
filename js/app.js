@@ -212,6 +212,22 @@ function bindReunion(root, fromBookId, onSaved) {
   });
 }
 
+// メモの写真: 実物はGoogle Drive(読書ハブ経由)、メモにはファイルIDだけ
+function driveThumb(id, sz) { return `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w${sz}`; }
+
+async function fileToJpeg(file) {
+  let bmp;
+  try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { bmp = await createImageBitmap(file); }
+  const max = 1200;
+  const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bmp.width * scale);
+  canvas.height = Math.round(bmp.height * scale);
+  canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+  return { name: 'note-' + Date.now() + '.jpg', mimeType: 'image/jpeg', dataBase64: dataUrl.split(',')[1] };
+}
+
 // ---------- 記録 ----------
 async function renderWrite() {
   setTab('write');
@@ -251,8 +267,10 @@ async function renderWrite() {
     <div class="card" style="margin-top: var(--space-3)">
       <div class="row"><label for="note-pos">${POS_LABEL[unit]}</label><input id="note-pos" inputmode="${unit === 'page' ? 'numeric' : 'text'}" placeholder="${POS_PLACEHOLDER[unit]}" value="${esc(lastPos)}"></div>
     </div>
+    <div id="note-photos" class="note-photos" hidden></div>
     <div class="actions">
       <button class="btn btn--tinted" id="toggle-quote">引用を添える</button>
+      <label class="btn btn--tinted">写真を添える<input type="file" id="note-photo" accept="image/*" hidden></label>
       <button class="btn btn--prominent" id="save-note">保存</button>
     </div>
     <div id="after-save">${saved ? reunionSection(reunions({ text: [saved.quote, saved.text].join(' '), author: book.author, excludeBookId: book.id }), '再会: 関連しそうな過去の読書') : ''}</div>
@@ -276,15 +294,34 @@ async function renderWrite() {
   }));
   const quote = document.getElementById('note-quote');
   document.getElementById('toggle-quote').addEventListener('click', () => { quote.hidden = !quote.hidden; if (!quote.hidden) quote.focus(); });
+  const draftImages = [];
+  const photoBox = document.getElementById('note-photos');
+  const drawPhotos = () => {
+    photoBox.hidden = !draftImages.length;
+    photoBox.innerHTML = draftImages.map((id, i) => `<span class="note-photos__item"><img src="${driveThumb(id, 200)}" alt="添付写真"><button type="button" class="note-photos__del" data-i="${i}" aria-label="写真を外す">×</button></span>`).join('');
+    photoBox.querySelectorAll('.note-photos__del').forEach(b => b.addEventListener('click', () => { draftImages.splice(Number(b.dataset.i), 1); drawPhotos(); }));
+  };
+  document.getElementById('note-photo').addEventListener('change', async e => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      toast('写真を送っています…');
+      const img = await fileToJpeg(file);
+      draftImages.push(await sync.uploadImage(img));
+      drawPhotos();
+      toast('写真を添えました');
+    } catch (err) { toast(err.message || '写真を添えられませんでした'); }
+  });
   document.getElementById('save-note').addEventListener('click', async () => {
     const text = document.getElementById('note-text').value.trim();
     const q = quote.value.trim();
-    if (!text && !q) { document.getElementById('note-text').focus(); return; }
+    if (!text && !q && !draftImages.length) { document.getElementById('note-text').focus(); return; }
     const posValue = document.getElementById('note-pos').value.trim();
     const pos = posValue ? { unit, value: posValue } : null;
     const note = {
       id: db.uid(), bookId: book.id, text, quote: q, kind: state.draftKind || (q && !text ? 'quote' : null),
-      pos, progress: progressOf(book, pos), linkedBookIds: [], createdAt: new Date().toISOString(), source: 'app',
+      pos, progress: progressOf(book, pos), linkedBookIds: [], images: draftImages.slice(), createdAt: new Date().toISOString(), source: 'app',
     };
     await saveNote(note);
     await saveBook(book); // 並び順(最近使った本を先頭)のため
@@ -312,6 +349,7 @@ function noteHtml(n, { showBook = false } = {}) {
   return `<li class="note" data-note="${esc(n.id)}">
     ${n.quote ? `<blockquote class="note__quote">${esc(n.quote)}</blockquote>` : ''}
     ${n.text ? `<p class="note__text">${esc(n.text)}</p>` : ''}
+    ${n.images && n.images.length ? `<div class="note__images">${n.images.map(id => `<a href="https://drive.google.com/file/d/${esc(id)}/view" target="_blank" rel="noopener"><img src="${driveThumb(id, 400)}" alt="メモの写真" loading="lazy"></a>`).join('')}</div>` : ''}
     <div class="note__meta">${meta.map(esc).join(' ・ ')}
       ${showBook && b ? ` ・ <a href="#book/${esc(b.id)}" style="color:var(--color-accent);text-decoration:none">${esc(b.title)}</a>` : ''}
       ${linked.length ? ` ・ つながり: ${linked.map(x => `<a href="#book/${esc(x.id)}" style="color:var(--color-accent);text-decoration:none">${esc(x.title)}</a>`).join('、')}` : ''}

@@ -38,6 +38,12 @@ input, textarea, select { font: inherit; color: var(--color-label); }
 .note:not(:last-child)::after { content: ""; position: absolute; left: var(--space-4); right: 0; bottom: 0; height: var(--hairline); background-color: var(--color-separator); }
 .note__quote { font-size: 15px; line-height: 22px; color: var(--color-label-secondary); border-left: 3px solid var(--color-separator-opaque); padding-left: var(--space-3); margin: 0 0 var(--space-2); white-space: pre-wrap; }
 .note__text { margin: 0; white-space: pre-wrap; word-break: break-word; }
+.note__images { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-2); }
+.note__images img { width: 96px; height: 96px; object-fit: cover; border-radius: 8px; display: block; }
+.note-photos { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-3); }
+.note-photos__item { position: relative; }
+.note-photos__item img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; display: block; }
+.note-photos__del { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: 50%; border: none; background: var(--color-label-secondary); color: #fff; line-height: 1; cursor: pointer; }
 .note__meta { margin-top: var(--space-1); font-size: 13px; line-height: 18px; color: var(--color-label-secondary); display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .note__tools { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
 .ai-answer { margin-top: var(--space-2); padding: var(--space-3); border-radius: var(--r-list); background-color: var(--bg-fill-quaternary); font-size: 15px; line-height: 22px; white-space: pre-wrap; }

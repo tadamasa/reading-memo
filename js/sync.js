@@ -96,6 +96,14 @@ async function apply(name, items) {
   return changed;
 }
 
+// メモの写真を1枚、読書ハブ経由でGoogle Driveへ送る。返るのはファイルID(メモにはIDだけ記録する)
+export async function uploadImage({ name, mimeType, dataBase64 }) {
+  if (!enabled()) throw new Error('読書ハブと接続していません(設定で接続してください)');
+  const data = await post({ token: cfg.token, uploadImage: { name, mimeType, dataBase64 } });
+  if (!data.fileId) throw new Error('画像の保存に失敗しました');
+  return data.fileId;
+}
+
 export function syncNow() {
   if (!enabled()) return Promise.resolve(0);
   if (running) return running;

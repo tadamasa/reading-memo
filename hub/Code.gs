@@ -26,6 +26,10 @@ const PUSH_MAIL_TO_ = 'tadamasa@muse.ai';
 const PUSH_SUBJECT_ = '[さくら連携] 読書メモ reading_new_book';
 let PUSH_QUEUE_ = []; // このリクエストで新規登録された本(通知候補)
 
+// メモの写真(2026-12-19): 実物はGoogle Driveの専用フォルダに置き、メモにはファイルIDだけを持たせる。
+// (スプレッドシートのセルには写真データを入れられないため)
+const IMG_FOLDER_NAME_ = '読書メモ画像';
+
 function setup() {
   const props = PropertiesService.getScriptProperties();
   if (!props.getProperty('TOKEN')) props.setProperty('TOKEN', Utilities.getUuid().replace(/-/g, ''));
@@ -101,6 +105,33 @@ function notifyPush_() {
   } catch (err) { /* 通知の失敗で同期を壊さない */ }
 }
 
+// 画像フォルダを用意する。初回に実行するとDriveの権限承認も済む。
+function setupImages() {
+  const f = imgFolder_();
+  Logger.log('画像フォルダを用意しました: ' + f.getName());
+}
+
+function imgFolder_() {
+  const it = DriveApp.getFoldersByName(IMG_FOLDER_NAME_);
+  return it.hasNext() ? it.next() : DriveApp.createFolder(IMG_FOLDER_NAME_);
+}
+
+// メモの写真を1枚受け取り、Driveに保存してファイルIDを返す。
+// アプリからはリンクを知っている人だけが見られる形で表示する(メモの図版用)。
+function uploadImage_(u) {
+  try {
+    if (!u || typeof u !== 'object') return { ok: false, error: 'bad request' };
+    const mime = String(u.mimeType || '');
+    if (mime.indexOf('image/') !== 0) return { ok: false, error: 'not image' };
+    const b64 = String(u.dataBase64 || '');
+    if (!b64 || b64.length > 9000000) return { ok: false, error: 'too large' };
+    const blob = Utilities.newBlob(Utilities.base64Decode(b64), mime, String(u.name || 'note-image.jpg').slice(0, 100));
+    const file = imgFolder_().createFile(blob);
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    return { ok: true, fileId: file.getId() };
+  } catch (err) { return { ok: false, error: 'upload failed' }; }
+}
+
 function doGet() {
   return json_({ ok: true, app: 'reading-hub' });
 }
@@ -125,6 +156,8 @@ function doPost(e) {
   if (!given || (!isSakura && given !== propsAuth.getProperty('TOKEN'))) return json_({ ok: false, error: 'unauthorized' });
   // さくらだけが、プッシュ用合言葉を取得できる(値はこの応答以外に出ない)
   if (isSakura && req.getPushToken) return json_({ ok: true, pushToken: propsAuth.getProperty('PUSH_TOKEN') || null });
+  // メモの写真のアップロード(端末・さくらの合言葉でのみ。API用合言葉では受けない)
+  if (req.uploadImage) return json_(uploadImage_(req.uploadImage));
   PUSH_QUEUE_ = [];
   const outSync = sync_(req, isSakura);
   notifyPush_();
