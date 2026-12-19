@@ -19,6 +19,13 @@ const STATUS = { want: '読みたい', reading: '読書中', done: '読了', sto
 const KINDLE_PLUS = { yes: '対象', no: '対象外', none: 'Kindle版なし', check: '調べる' };
 const PAGE = 400; // 1回の応答で返す最大件数
 
+// 読書プッシュ(2026-12-19): 本人の端末から新しい本が登録されたら、署名付きメールでさくらへ知らせる。
+// 合言葉(PUSH_TOKEN)はスクリプトプロパティだけに置き、メールには署名だけを載せる。
+const PUSH_KIND_ = 'reading_new_book';
+const PUSH_MAIL_TO_ = 'tadamasa@muse.ai';
+const PUSH_SUBJECT_ = '[さくら連携] 読書メモ reading_new_book';
+let PUSH_QUEUE_ = []; // このリクエストで新規登録された本(通知候補)
+
 function setup() {
   const props = PropertiesService.getScriptProperties();
   if (!props.getProperty('TOKEN')) props.setProperty('TOKEN', Utilities.getUuid().replace(/-/g, ''));
@@ -49,6 +56,51 @@ function setupApi() {
   Logger.log('API用合言葉: ' + props.getProperty('API_TOKEN'));
 }
 
+
+// プッシュ用合言葉を発行する(プッシュ専用。TOKEN / SAKURA_TOKEN / API_TOKEN とは別物)。
+// 値はログに出さない。さくらは SAKURA_TOKEN で認証した同期リクエスト(getPushToken)でのみ取得できる。
+// 止めるときはスクリプトプロパティの PUSH_TOKEN を消す。
+function setupPush() {
+  const props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('PUSH_TOKEN')) props.setProperty('PUSH_TOKEN', Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, ''));
+  Logger.log('プッシュ用合言葉を設定しました');
+}
+
+// テスト通知を1通送る。初回は MailApp の送信権限の承認が要る。id は push-test で、関連本の処理はしない。
+function sendPushTest() {
+  const props = PropertiesService.getScriptProperties();
+  const key = props.getProperty('PUSH_TOKEN');
+  if (!key) { Logger.log('先に setupPush を実行してください'); return; }
+  const date = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd');
+  const id = 'push-test';
+  MailApp.sendEmail(PUSH_MAIL_TO_, PUSH_SUBJECT_, 'kind=' + PUSH_KIND_ + '\nid=' + id + '\ndate=' + date + '\nsig=' + pushSig_(key, id, date) + '\n');
+  Logger.log('テスト通知を送りました: ' + id);
+}
+
+function pushSig_(key, id, date) {
+  const raw = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, key + PUSH_KIND_ + id + date, Utilities.Charset.UTF_8);
+  return raw.map(b => ('0' + (b & 0xff).toString(16)).slice(-2)).join('');
+}
+
+// 新規登録の通知を送る。同じ本IDは一度だけ(PUSH_SENT_IDSで記録)。失敗しても同期は壊さない。
+function notifyPush_() {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const key = props.getProperty('PUSH_TOKEN');
+    if (!key || !PUSH_QUEUE_.length) return;
+    const sent = JSON.parse(props.getProperty('PUSH_SENT_IDS') || '[]');
+    const date = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd');
+    let dirty = false;
+    for (const c of PUSH_QUEUE_) {
+      if (sent.indexOf(c.id) >= 0) continue;
+      MailApp.sendEmail(PUSH_MAIL_TO_, PUSH_SUBJECT_, 'kind=' + PUSH_KIND_ + '\nid=' + c.id + '\ndate=' + date + '\nsig=' + pushSig_(key, c.id, date) + '\n');
+      sent.push(c.id);
+      dirty = true;
+    }
+    if (dirty) props.setProperty('PUSH_SENT_IDS', JSON.stringify(sent.slice(-500)));
+  } catch (err) { /* 通知の失敗で同期を壊さない */ }
+}
+
 function doGet() {
   return json_({ ok: true, app: 'reading-hub' });
 }
@@ -71,7 +123,12 @@ function doPost(e) {
   const given = req.token || (e.parameter && e.parameter.token) || '';
   const isSakura = !!given && given === propsAuth.getProperty('SAKURA_TOKEN');
   if (!given || (!isSakura && given !== propsAuth.getProperty('TOKEN'))) return json_({ ok: false, error: 'unauthorized' });
-  return json_(sync_(req, isSakura));
+  // さくらだけが、プッシュ用合言葉を取得できる(値はこの応答以外に出ない)
+  if (isSakura && req.getPushToken) return json_({ ok: true, pushToken: propsAuth.getProperty('PUSH_TOKEN') || null });
+  PUSH_QUEUE_ = [];
+  const outSync = sync_(req, isSakura);
+  notifyPush_();
+  return json_(outSync);
 }
 
 // 受け取った本・メモを表に書き、since より新しい行を返す(アプリ・さくら・APIの共通の書き込み口)
@@ -102,6 +159,8 @@ function sync_(req, isSakura) {
         const row = name === 'books' ? bookRow_(item, rev) : noteRow_(item, rev, titles);
         if (i === undefined) { index[item.id] = values.length; values.push(row); } else values[i] = row;
         changed = true;
+        // プッシュ通知の候補: 端末(本人)からの新規の本だけ。さくら経由(source=sakura / API / さくら同期)は通知しない
+        if (name === 'books' && i === undefined && !isSakura && !item.deleted && item.data && item.data.source !== 'sakura') PUSH_QUEUE_.push({ id: String(item.id) });
       }
       if (changed) {
         const need = values.length + 1 - sh.getMaxRows();
