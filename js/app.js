@@ -316,7 +316,7 @@ function openCropper(file, onDone) {
 async function shareForOcr(blob) {
   const file = new File([blob], 'quote-crop.jpg', { type: 'image/jpeg' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try { await navigator.share({ files: [file] }); toast('戻ったら「結果を貼る」で引用欄へ'); return; }
+    try { await navigator.share({ files: [file] }); toast('戻ったら引用欄に貼り付けてください'); return; }
     catch (e) { if (e && e.name === 'AbortError') return; }
   }
   try {
@@ -362,7 +362,7 @@ async function renderWrite() {
     </div>
     <div class="card">
       <textarea class="field field--note" id="note-text" placeholder="思いつき・フレーズ・問い…&#10;音声はキーボードのマイクで" aria-label="メモ"></textarea>
-      <textarea class="field field--quote" id="note-quote" placeholder="本文の引用(任意)" aria-label="引用" hidden></textarea>
+      <textarea class="field field--quote" id="note-quote" placeholder="本文の引用(任意)" aria-label="引用"></textarea>
     </div>
     <div class="kinds" role="group" aria-label="種類(任意)">
       ${KINDS.map(([k, l]) => `<button class="kind ${state.draftKind === k ? 'is-active' : ''}" data-kind="${k}" aria-pressed="${state.draftKind === k}">${l}</button>`).join('')}
@@ -372,10 +372,8 @@ async function renderWrite() {
     </div>
     <div id="note-photos" class="note-photos" hidden></div>
     <div class="actions">
-      <button class="btn btn--tinted" id="toggle-quote">引用を添える</button>
-      <label class="btn btn--tinted">写真から引用<input type="file" id="quote-photo" accept="image/*" hidden></label>
-      <button class="btn btn--tinted" id="paste-quote" hidden>結果を貼る</button>
-      <label class="btn btn--tinted">写真を添える<input type="file" id="note-photo" accept="image/*" hidden></label>
+      <label class="btn btn--tinted">写真読取<input type="file" id="quote-photo" accept="image/*" hidden></label>
+      <label class="btn btn--tinted">写真添付<input type="file" id="note-photo" accept="image/*" hidden></label>
       <button class="btn btn--prominent" id="save-note">保存</button>
     </div>
     <div id="after-save">${saved ? reunionSection(reunions({ text: [saved.quote, saved.text].join(' '), author: book.author, excludeBookId: book.id }), '再会: 関連しそうな過去の読書') : ''}</div>
@@ -398,7 +396,6 @@ async function renderWrite() {
     });
   }));
   const quote = document.getElementById('note-quote');
-  document.getElementById('toggle-quote').addEventListener('click', () => { quote.hidden = !quote.hidden; if (!quote.hidden) quote.focus(); });
   const draftImages = [];
   const photoBox = document.getElementById('note-photos');
   const drawPhotos = () => {
@@ -410,17 +407,8 @@ async function renderWrite() {
     const file = e.target.files[0];
     e.target.value = '';
     if (!file) return;
-    if (quote.hidden) { quote.hidden = false; }
+    quote.focus();
     openCropper(file, blob => { if (blob) shareForOcr(blob); });
-    document.getElementById('paste-quote').hidden = false;
-  });
-  document.getElementById('paste-quote').addEventListener('click', async () => {
-    try {
-      const t = await navigator.clipboard.readText();
-      if (!t) { toast('クリップボードが空です'); return; }
-      quote.value = quote.value ? quote.value + '\n' + t : t;
-      quote.focus();
-    } catch { toast('自動で読めませんでした。引用欄を長押しして貼り付けてください'); }
   });
   document.getElementById('note-photo').addEventListener('change', async e => {
     const file = e.target.files[0];
@@ -431,7 +419,7 @@ async function renderWrite() {
       const img = await fileToJpeg(file);
       draftImages.push(await sync.uploadImage(img));
       drawPhotos();
-      toast('写真を添えました');
+      toast('写真を添付しました');
     } catch (err) { toast(err.message || '写真を添えられませんでした'); }
   });
   document.getElementById('save-note').addEventListener('click', async () => {
