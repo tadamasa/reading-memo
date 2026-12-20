@@ -267,31 +267,35 @@ function openCropper(file, onDone) {
       rectEl.style.height = rect.h * 100 + '%';
     };
     draw();
-    const drag = (target, mode) => {
-      target.addEventListener('pointerdown', e => {
-        e.preventDefault();
-        target.setPointerCapture(e.pointerId);
-        const sr = stage.getBoundingClientRect();
-        const start = { px: e.clientX, py: e.clientY, rect: { ...rect } };
-        const move = ev => {
-          const dx = (ev.clientX - start.px) / sr.width;
-          const dy = (ev.clientY - start.py) / sr.height;
-          if (mode === 'move') {
-            rect.x = Math.min(Math.max(start.rect.x + dx, 0), 1 - rect.w);
-            rect.y = Math.min(Math.max(start.rect.y + dy, 0), 1 - rect.h);
-          } else {
-            rect.w = Math.min(Math.max(start.rect.w + dx, 0.1), 1 - rect.x);
-            rect.h = Math.min(Math.max(start.rect.h + dy, 0.05), 1 - rect.y);
-          }
-          draw();
-        };
-        const up = () => { target.removeEventListener('pointermove', move); target.removeEventListener('pointerup', up); };
-        target.addEventListener('pointermove', move);
-        target.addEventListener('pointerup', up);
-      });
+    // つまみは四角の子要素なので、イベントが四角側へ伝わらないよう止める(移動と競合した不具合の修正)
+    const startDrag = (e, mode) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const sr = stage.getBoundingClientRect();
+      const start = { px: e.clientX, py: e.clientY, rect: { ...rect } };
+      const move = ev => {
+        const dx = (ev.clientX - start.px) / sr.width;
+        const dy = (ev.clientY - start.py) / sr.height;
+        if (mode === 'move') {
+          rect.x = Math.min(Math.max(start.rect.x + dx, 0), 1 - rect.w);
+          rect.y = Math.min(Math.max(start.rect.y + dy, 0), 1 - rect.h);
+        } else {
+          rect.w = Math.min(Math.max(start.rect.w + dx, 0.1), 1 - rect.x);
+          rect.h = Math.min(Math.max(start.rect.h + dy, 0.05), 1 - rect.y);
+        }
+        draw();
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
     };
-    drag(rectEl, 'move');
-    drag(handle, 'resize');
+    rectEl.addEventListener('pointerdown', e => { if (e.target !== handle) startDrag(e, 'move'); });
+    handle.addEventListener('pointerdown', e => startDrag(e, 'resize'));
     const close = () => { URL.revokeObjectURL(url); wrap.remove(); };
     wrap.querySelector('[data-act="cancel"]').addEventListener('click', close);
     wrap.querySelector('[data-act="send"]').addEventListener('click', async () => {
