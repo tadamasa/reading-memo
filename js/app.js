@@ -228,6 +228,105 @@ async function fileToJpeg(file) {
   return { name: 'note-' + Date.now() + '.jpg', mimeType: 'image/jpeg', dataBase64: dataUrl.split(',')[1] };
 }
 
+// ---------- 写真から引用(範囲指定 → ショートカットで文字読み取り) ----------
+// 範囲を囲むところまでがアプリの仕事。文字の抽出はiPhoneのショートカット「引用OCR」が担う。
+function loadImgEl(file) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => res({ img, url });
+    img.onerror = rej;
+    img.src = url;
+  });
+}
+
+// 切り抜き画面: 画像の上に四角を置き、ドラッグで移動、右下のつまみで大きさを変える
+function openCropper(file, onDone) {
+  loadImgEl(file).then(({ img, url }) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'cropper';
+    wrap.innerHTML = `
+      <p class="cropper__hint">読み取りたい部分を四角で囲んでください</p>
+      <div class="cropper__stage">
+        <img class="cropper__img" src="${url}" alt="引用元の写真">
+        <div class="cropper__rect"><span class="cropper__handle"></span></div>
+      </div>
+      <div class="actions">
+        <button class="btn btn--tinted" data-act="cancel">やめる</button>
+        <button class="btn btn--prominent" data-act="send">この範囲を読み取りへ送る</button>
+      </div>`;
+    document.body.appendChild(wrap);
+    const stage = wrap.querySelector('.cropper__stage');
+    const rectEl = wrap.querySelector('.cropper__rect');
+    const handle = wrap.querySelector('.cropper__handle');
+    const rect = { x: 0.1, y: 0.35, w: 0.8, h: 0.3 }; // 画像に対する比率
+    const draw = () => {
+      rectEl.style.left = rect.x * 100 + '%';
+      rectEl.style.top = rect.y * 100 + '%';
+      rectEl.style.width = rect.w * 100 + '%';
+      rectEl.style.height = rect.h * 100 + '%';
+    };
+    draw();
+    const drag = (target, mode) => {
+      target.addEventListener('pointerdown', e => {
+        e.preventDefault();
+        target.setPointerCapture(e.pointerId);
+        const sr = stage.getBoundingClientRect();
+        const start = { px: e.clientX, py: e.clientY, rect: { ...rect } };
+        const move = ev => {
+          const dx = (ev.clientX - start.px) / sr.width;
+          const dy = (ev.clientY - start.py) / sr.height;
+          if (mode === 'move') {
+            rect.x = Math.min(Math.max(start.rect.x + dx, 0), 1 - rect.w);
+            rect.y = Math.min(Math.max(start.rect.y + dy, 0), 1 - rect.h);
+          } else {
+            rect.w = Math.min(Math.max(start.rect.w + dx, 0.1), 1 - rect.x);
+            rect.h = Math.min(Math.max(start.rect.h + dy, 0.05), 1 - rect.y);
+          }
+          draw();
+        };
+        const up = () => { target.removeEventListener('pointermove', move); target.removeEventListener('pointerup', up); };
+        target.addEventListener('pointermove', move);
+        target.addEventListener('pointerup', up);
+      });
+    };
+    drag(rectEl, 'move');
+    drag(handle, 'resize');
+    const close = () => { URL.revokeObjectURL(url); wrap.remove(); };
+    wrap.querySelector('[data-act="cancel"]').addEventListener('click', close);
+    wrap.querySelector('[data-act="send"]').addEventListener('click', async () => {
+      const sx = rect.x * img.naturalWidth, sy = rect.y * img.naturalHeight;
+      const sw = rect.w * img.naturalWidth, sh = rect.h * img.naturalHeight;
+      const scale = Math.min(1, 2000 / Math.max(sw, sh));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(sw * scale);
+      canvas.height = Math.round(sh * scale);
+      canvas.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+      close();
+      canvas.toBlob(b => onDone(b), 'image/jpeg', 0.9);
+    });
+  }).catch(() => toast('写真を開けませんでした'));
+}
+
+// 切り抜いた画像を共有シートへ(ショートカット「引用OCR」を選んでもらう)
+async function shareForOcr(blob) {
+  const file = new File([blob], 'quote-crop.jpg', { type: 'image/jpeg' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); toast('戻ったら「結果を貼る」で引用欄へ'); return; }
+    catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/jpeg': blob })]);
+    toast('切り抜きをコピーしました。ショートカット「引用OCR」を実行してください');
+    return;
+  } catch { /* 次の手段へ */ }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'quote-crop.jpg';
+  a.click();
+  toast('切り抜きを保存しました。写真からショートカットへ渡してください');
+}
+
 // ---------- 記録 ----------
 async function renderWrite() {
   setTab('write');
@@ -270,6 +369,8 @@ async function renderWrite() {
     <div id="note-photos" class="note-photos" hidden></div>
     <div class="actions">
       <button class="btn btn--tinted" id="toggle-quote">引用を添える</button>
+      <label class="btn btn--tinted">写真から引用<input type="file" id="quote-photo" accept="image/*" hidden></label>
+      <button class="btn btn--tinted" id="paste-quote" hidden>結果を貼る</button>
       <label class="btn btn--tinted">写真を添える<input type="file" id="note-photo" accept="image/*" hidden></label>
       <button class="btn btn--prominent" id="save-note">保存</button>
     </div>
@@ -301,6 +402,22 @@ async function renderWrite() {
     photoBox.innerHTML = draftImages.map((id, i) => `<span class="note-photos__item"><img src="${driveThumb(id, 200)}" alt="添付写真"><button type="button" class="note-photos__del" data-i="${i}" aria-label="写真を外す">×</button></span>`).join('');
     photoBox.querySelectorAll('.note-photos__del').forEach(b => b.addEventListener('click', () => { draftImages.splice(Number(b.dataset.i), 1); drawPhotos(); }));
   };
+  document.getElementById('quote-photo').addEventListener('change', e => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    if (quote.hidden) { quote.hidden = false; }
+    openCropper(file, blob => { if (blob) shareForOcr(blob); });
+    document.getElementById('paste-quote').hidden = false;
+  });
+  document.getElementById('paste-quote').addEventListener('click', async () => {
+    try {
+      const t = await navigator.clipboard.readText();
+      if (!t) { toast('クリップボードが空です'); return; }
+      quote.value = quote.value ? quote.value + '\n' + t : t;
+      quote.focus();
+    } catch { toast('自動で読めませんでした。引用欄を長押しして貼り付けてください'); }
+  });
   document.getElementById('note-photo').addEventListener('change', async e => {
     const file = e.target.files[0];
     e.target.value = '';
